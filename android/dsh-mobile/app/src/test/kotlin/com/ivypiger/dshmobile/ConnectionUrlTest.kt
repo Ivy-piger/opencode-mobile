@@ -1,8 +1,10 @@
 package com.ivypiger.dshmobile
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectionUrlTest {
@@ -13,12 +15,37 @@ class ConnectionUrlTest {
     }
 
     @Test
-    fun preservesSubpathAndQueryButDropsFragment() {
+    fun preservesSubpathQueryAndLoginFragment() {
         assertEquals(
-            "https://example.test/dsh?x=1",
+            "https://example.test/dsh?x=1#section",
             ConnectionUrl.normalize("https://example.test/dsh/?x=1#section"),
         )
-        assertEquals("https://example.test:8443/dsh", ConnectionUrl.normalize("https://EXAMPLE.test:8443/dsh/"))
+        assertEquals("https://example.test:8443/dsh#section", ConnectionUrl.normalize("https://EXAMPLE.test:8443/dsh/#section"))
+        assertEquals(
+            "https://demo.opentunnel.xyz/?login=qr#one-time-ticket",
+            ConnectionUrl.normalize("https://demo.opentunnel.xyz?login=qr#one-time-ticket"),
+        )
+    }
+
+    @Test
+    fun persistentAddressDropsOneTimeLoginData() {
+        assertEquals(
+            "https://demo.opentunnel.xyz/",
+            ConnectionUrl.baseAddress("https://demo.opentunnel.xyz/?login=qr#one-time-ticket"),
+        )
+        assertEquals(
+            "https://example.test:8443/dsh",
+            ConnectionUrl.baseAddress("https://example.test:8443/dsh/?x=1#section"),
+        )
+        assertNull(ConnectionUrl.baseAddress("javascript:alert(1)"))
+    }
+
+    @Test
+    fun identifiesOneTimeQrLoginLinks() {
+        assertTrue(ConnectionUrl.isQrLogin("https://demo.opentunnel.xyz/?login=qr#one-time-ticket"))
+        assertTrue(ConnectionUrl.isQrLogin("https://demo.opentunnel.xyz/dsh?login=qr#one-time-ticket"))
+        assertFalse(ConnectionUrl.isQrLogin("https://demo.opentunnel.xyz/?login=qr"))
+        assertFalse(ConnectionUrl.isQrLogin("https://demo.opentunnel.xyz/"))
     }
 
     @Test
@@ -65,6 +92,10 @@ class ConnectionUrlTest {
         assertEquals(
             "https://demo.opentunnel.xyz/",
             ConnectionUrl.fromIncoming("在手机上打开 https://demo.opentunnel.xyz/ 进行配对。"),
+        )
+        assertEquals(
+            "https://demo.opentunnel.xyz/?login=qr#one-time-ticket",
+            ConnectionUrl.fromIncoming("用 DSH 移动端打开 https://demo.opentunnel.xyz/?login=qr#one-time-ticket"),
         )
         assertNull(ConnectionUrl.fromIncoming("dshmobile://connect"))
     }

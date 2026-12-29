@@ -5,7 +5,10 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
-/** Validates and normalizes the address used to open the DSH web client. */
+/**
+ * Validates and normalizes the address used to open the DSH web client.
+ * Query and fragment are kept because one-time QR login links carry their credential there.
+ */
 object ConnectionUrl {
     const val DEEP_LINK_SCHEME = "dshmobile"
 
@@ -32,13 +35,40 @@ object ConnectionUrl {
 
         val path = uri.rawPath?.takeIf { it.isNotBlank() }?.trimEnd('/') ?: ""
         val query = uri.rawQuery?.let { "?$it" } ?: ""
+        val fragment = uri.rawFragment?.takeIf { it.isNotEmpty() }?.let { "#$it" } ?: ""
         val authorityHost = when {
             host.startsWith("[") -> host
             ':' in host -> "[$host]"
             else -> host
         }
         val authorityPort = if (port == -1) "" else ":$port"
-        return "$scheme://$authorityHost$authorityPort${path.ifEmpty { "/" }}$query"
+        return "$scheme://$authorityHost$authorityPort${path.ifEmpty { "/" }}$query$fragment"
+    }
+
+    /** Returns the stable host address without one-time login query or fragment for local persistence. */
+    fun baseAddress(raw: String): String? {
+        val normalized = normalize(raw) ?: return null
+        val uri = try {
+            URI(normalized)
+        } catch (_: Exception) {
+            return null
+        }
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        val authority = uri.rawAuthority ?: return null
+        val path = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+        return "$scheme://$authority$path"
+    }
+
+    /** Checks whether the URL is a one-time DSH QR login link rather than a plain host address. */
+    fun isQrLogin(raw: String): Boolean {
+        val normalized = normalize(raw) ?: return false
+        val uri = try {
+            URI(normalized)
+        } catch (_: Exception) {
+            return false
+        }
+        val hasQrQuery = uri.rawQuery?.split('&')?.any { it == "login=qr" } == true
+        return hasQrQuery && !uri.rawFragment.isNullOrBlank()
     }
 
     /** Accepts either a dshmobile:// deep link or a URL (or text containing one). */

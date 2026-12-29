@@ -6,10 +6,11 @@ import android.content.Context
 class ConnectionStore(context: Context) {
     private val preferences = context.getSharedPreferences("dsh_connection", Context.MODE_PRIVATE)
 
-    fun load(): String? = preferences.getString(KEY_URL, null)?.let(ConnectionUrl::normalize)
+    fun load(): String? = preferences.getString(KEY_URL, null)?.let(ConnectionUrl::baseAddress)
 
     fun save(url: String) {
-        preferences.edit().putString(KEY_URL, url).apply()
+        val baseAddress = ConnectionUrl.baseAddress(url) ?: return
+        preferences.edit().putString(KEY_URL, baseAddress).apply()
     }
 
     fun clear() {

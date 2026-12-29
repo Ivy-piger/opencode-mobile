@@ -28,11 +28,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val store = remember { ConnectionStore(applicationContext) }
             var currentUrl by rememberSaveable { mutableStateOf(incomingUrl ?: store.load()) }
+            var showPairingHint by rememberSaveable { mutableStateOf(false) }
 
             LaunchedEffect(incomingUrl) {
                 incomingUrl?.let { url ->
                     if (url != currentUrl) {
                         store.save(url)
+                        showPairingHint = !ConnectionUrl.isQrLogin(url)
                         currentUrl = url
                     }
                 }
@@ -45,15 +47,18 @@ class MainActivity : ComponentActivity() {
                         initialUrl = store.load().orEmpty(),
                         onConnected = { url ->
                             store.save(url)
+                            showPairingHint = !ConnectionUrl.isQrLogin(url)
                             currentUrl = url
                         },
                     )
                 } else {
                     WebScreen(
                         url = target,
+                        showPairingHint = showPairingHint,
                         onEditConnection = { currentUrl = null },
                         onDisconnect = {
                             store.clear()
+                            showPairingHint = false
                             currentUrl = null
                         },
                     )

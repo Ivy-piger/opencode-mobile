@@ -1,7 +1,12 @@
 package com.ivypiger.dshmobile
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,7 +49,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 
 @Composable
 fun ConnectionScreen(
@@ -55,6 +64,58 @@ fun ConnectionScreen(
     val focusManager = LocalFocusManager.current
     var input by rememberSaveable { mutableStateOf(initialUrl) }
     var error by remember { mutableStateOf<String?>(null) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    val scanPrompt = stringResource(R.string.scan_prompt)
+    val scanOptions = remember(scanPrompt) {
+        ScanOptions()
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt(scanPrompt)
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+    }
+
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val contents = result.contents ?: return@rememberLauncherForActivityResult
+        val scanned = ConnectionUrl.fromIncoming(contents)
+        if (scanned == null) {
+            scanError = context.getString(R.string.scan_invalid)
+        } else {
+            scanError = null
+            error = null
+            focusManager.clearFocus()
+            onConnected(scanned)
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted) {
+            scanError = context.getString(R.string.camera_permission_denied)
+        } else {
+            try {
+                scanLauncher.launch(scanOptions)
+            } catch (_: ActivityNotFoundException) {
+                scanError = context.getString(R.string.scan_unavailable)
+            }
+        }
+    }
+
+    fun launchScanner() {
+        scanError = null
+        if (
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                scanLauncher.launch(scanOptions)
+            } catch (_: ActivityNotFoundException) {
+                scanError = context.getString(R.string.scan_unavailable)
+            }
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
 
     fun connect() {
         val normalized = ConnectionUrl.normalize(input)
@@ -100,7 +161,42 @@ fun ConnectionScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = { launchScanner() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.scan_connect),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.scan_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            scanError?.let { message ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(Modifier.height(22.dp))
+            Text(
+                text = stringResource(R.string.manual_divider),
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = input,
                 onValueChange = {

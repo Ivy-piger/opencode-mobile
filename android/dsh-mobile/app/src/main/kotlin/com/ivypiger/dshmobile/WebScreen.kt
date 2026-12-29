@@ -23,6 +23,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,6 +57,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONTokener
 
 private class WebViewHolder {
     var webView: WebView? = null
@@ -66,6 +70,7 @@ private class WebViewHolder {
 @Composable
 fun WebScreen(
     url: String,
+    showPairingHint: Boolean,
     onEditConnection: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -74,8 +79,16 @@ fun WebScreen(
     var isLoading by remember { mutableStateOf(true) }
     var canGoBack by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    var scriptFailure by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pairingHintVisible by remember(url) { mutableStateOf(showPairingHint) }
+    val compatScript = remember {
+        context.assets.open("webview-compat.js").bufferedReader().use { it.readText() }
+    }
+    val webViewVersion = remember {
+        WebView.getCurrentWebViewPackage()?.versionName ?: "未知"
+    }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val callback = pendingFileCallback
@@ -184,6 +197,8 @@ fun WebScreen(
                             text = { Text(stringResource(R.string.refresh)) },
                             onClick = {
                                 menuOpen = false
+                                loadError = null
+                                scriptFailure = null
                                 holder.webView?.reload()
                             },
                         )
@@ -222,6 +237,26 @@ fun WebScreen(
                 .fillMaxSize()
                 .padding(contentPadding),
         ) {
+            if (pairingHintVisible) {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.manual_pairing_hint),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        TextButton(onClick = { pairingHintVisible = false }) {
+                            Text(stringResource(R.string.got_it))
+                        }
+                    }
+                }
+            }
             if (isLoading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -256,17 +291,49 @@ fun WebScreen(
                                 if (BuildConfig.DEBUG) {
                                     WebView.setWebContentsDebuggingEnabled(true)
                                 }
+                                var documentStartSupported = false
+                                try {
+                                    documentStartSupported =
+                                        WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                                    if (documentStartSupported) {
+                                        WebViewCompat.addDocumentStartJavaScript(
+                                            this,
+                                            compatScript,
+                                            setOf("*"),
+                                        )
+                                    }
+                                } catch (_: RuntimeException) {
+                                    documentStartSupported = false
+                                }
                                 webViewClient = object : WebViewClient() {
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                                         loadError = null
+                                        scriptFailure = null
                                         isLoading = true
                                         canGoBack = view?.canGoBack() == true
+                                        if (!documentStartSupported) {
+                                            view?.evaluateJavascript(compatScript, null)
+                                        }
                                     }
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
+                                        val loadedView = view ?: return
                                         isLoading = false
-                                        canGoBack = view?.canGoBack() == true
+                                        canGoBack = loadedView.canGoBack()
                                         CookieManager.getInstance().flush()
+                                        loadedView.postDelayed({
+                                            if (holder.webView !== loadedView) return@postDelayed
+                                            loadedView.evaluateJavascript(PAGE_HEALTH_SCRIPT) { raw ->
+                                                if (holder.webView !== loadedView) return@evaluateJavascript
+                                                val message = try {
+                                                    if (raw == null || raw == "null") null
+                                                    else JSONTokener(raw).nextValue() as? String
+                                                } catch (_: Exception) {
+                                                    null
+                                                }
+                                                if (!message.isNullOrBlank()) scriptFailure = message
+                                            }
+                                        }, PAGE_HEALTH_DELAY_MS)
                                     }
 
                                     override fun onReceivedError(
@@ -320,7 +387,8 @@ fun WebScreen(
                     )
                 }
 
-                loadError?.let { message ->
+                val pageError = loadError ?: scriptFailure
+                pageError?.let { message ->
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background,
@@ -344,10 +412,26 @@ fun WebScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
+                            if (scriptFailure != null) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = stringResource(R.string.web_script_error_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(R.string.webview_version, webViewVersion),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Spacer(Modifier.height(20.dp))
                             Button(
                                 onClick = {
                                     loadError = null
+                                    scriptFailure = null
                                     holder.webView?.reload()
                                 },
                             ) {
@@ -356,6 +440,9 @@ fun WebScreen(
                             TextButton(onClick = onEditConnection) {
                                 Text(stringResource(R.string.change_address))
                             }
+                            TextButton(onClick = { openExternal(context, url) }) {
+                                Text(stringResource(R.string.open_in_browser))
+                            }
                         }
                     }
                 }
@@ -363,6 +450,23 @@ fun WebScreen(
         }
     }
 }
+
+private const val PAGE_HEALTH_DELAY_MS = 10000L
+
+private const val PAGE_HEALTH_SCRIPT = """
+(function () {
+  try {
+    var root = document.getElementById('root');
+    var text = root ? (root.innerText || root.textContent || '') : (document.body ? document.body.innerText : '');
+    if (text && text.replace(/\s+/g, '').length > 0) return '';
+    var errors = window.__dshMobileErrors || [];
+    if (errors.length > 0) return errors.slice(-2).join(' | ').slice(0, 500);
+    return '页面已加载，但没有可显示的内容。';
+  } catch (error) {
+    return '';
+  }
+})()
+"""
 
 private fun selectedUris(resultCode: Int, data: Intent?): Array<Uri>? {
     if (resultCode != android.app.Activity.RESULT_OK || data == null) return null
