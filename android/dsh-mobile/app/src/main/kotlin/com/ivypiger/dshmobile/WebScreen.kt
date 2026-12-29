@@ -6,7 +6,9 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JsResult
 import android.webkit.URLUtil
@@ -354,6 +356,23 @@ fun WebScreen(
                                 settings.allowFileAccess = false
                                 settings.allowContentAccess = true
                                 settings.cacheMode = WebSettings.LOAD_DEFAULT
+                                // DSH ships its own light/dark theme. Letting the WebView
+                                // "darken" a page that is already dark can turn text into
+                                // black-on-black on vendor WebViews.
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    settings.isAlgorithmicDarkeningAllowed = false
+                                }
+                                // Chromium WebViews older than 120 are common on phones in
+                                // China. Some vendor builds paint their hardware layers black
+                                // even though the DOM has visible text. Keep those devices on
+                                // software compositing, which renders DSH's text UI reliably.
+                                val webViewMajor = WebView.getCurrentWebViewPackage()
+                                    ?.versionName
+                                    ?.substringBefore('.')
+                                    ?.toIntOrNull() ?: 0
+                                if (webViewMajor in 1..119) {
+                                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                                }
                                 val cookies = CookieManager.getInstance()
                                 cookies.setAcceptCookie(true)
                                 cookies.setAcceptThirdPartyCookies(this, true)
