@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DSH 移动端</string>
+    <string name="connect_title">连接到你的电脑</string>
+    <string name="connect_subtitle">在电脑上开启 DSH 远程访问后，把公网连接地址粘贴到这里。</string>
+    <string name="address_label">电脑连接地址</string>
+    <string name="address_placeholder">https://你的地址.opentunnel.xyz</string>
+    <string name="address_hint">仅支持 HTTPS；HTTP 只允许本机或局域网地址。</string>
+    <string name="paste">粘贴</string>
+    <string name="connect">连接</string>
+    <string name="connection_invalid">请输入有效的 HTTPS 地址（本机或局域网可使用 HTTP）。</string>
+    <string name="clipboard_empty">剪贴板里没有可用的链接。</string>
+    <string name="steps_title">首次连接</string>
+    <string name="steps_body">1. 在电脑上打开 DSH 远程访问\n2. 将公网地址粘贴到上方并点击“连接”\n3. 按手机页面提示发起配对，再在电脑上确认</string>
+    <string name="menu">菜单</string>
+    <string name="refresh">刷新页面</string>
+    <string name="open_in_browser">用系统浏览器打开</string>
+    <string name="change_address">更换连接地址</string>
+    <string name="disconnect">断开并清除地址</string>
+    <string name="web_error_title">无法打开页面</string>
+    <string name="web_load_failed">加载页面失败，请检查网络和连接地址。</string>
+    <string name="retry">重试</string>
+    <string name="download_started">已开始下载</string>
+    <string name="download_failed">下载失败</string>
+    <string name="external_browser_unavailable">没有可以打开链接的浏览器。</string>
+</resources>
