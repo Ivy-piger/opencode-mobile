@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">DSH 移动端</string>
     <string name="connect_title">连接到你的电脑</string>
-    <string name="connect_subtitle">在电脑 DSH 的“设置 → 手机配对”开启远程访问，然后扫描页面上的二维码；也可以粘贴公网地址手动连接。</string>
+    <string name="connect_subtitle">在电脑 DSH 的“设置 → 手机配对”开启远程访问。推荐扫描页面二维码；二维码过期或手动输入地址时，打开网页点“申请配对”，再在电脑同一页面点“允许”。</string>
     <string name="scan_connect">扫码连接电脑</string>
     <string name="scan_hint">推荐：扫描电脑“手机配对”页面显示的二维码，无需输入登录令牌。</string>
     <string name="scan_prompt">对准电脑 DSH“手机配对”页面的二维码</string>
@@ -18,10 +18,14 @@
     <string name="connection_invalid">请输入有效的 HTTPS 地址（本机或局域网可使用 HTTP）。</string>
     <string name="clipboard_empty">剪贴板里没有可用的链接。</string>
     <string name="steps_title">首次连接</string>
-    <string name="steps_body">1. 电脑打开 DSH 的“设置 → 手机配对”，开启远程访问\n2. 点“扫码连接”，扫描电脑页面上的二维码\n3. 不能扫码时：粘贴公网地址并点“连接”，在打开的页面点“申请配对”，再到电脑核对配对码并允许</string>
-    <string name="manual_pairing_hint">手动连接无需登录令牌：请在页面点“申请配对”，再到电脑上点“允许”。</string>
+    <string name="steps_body">1. 电脑打开 DSH 的“设置 → 手机配对”，开启远程访问\n2. 点“扫码连接”，扫描电脑页面上的二维码\n3. 不能扫码或二维码过期：粘贴公网地址并点“连接”，在打开的页面点“申请配对”，再回电脑核对配对码并允许\n4. 不用填写“登录令牌”，那是电脑浏览器用的登录入口</string>
+    <string name="manual_pairing_hint">手动连接：请在页面点“申请配对”，再回到电脑“设置 → 手机配对”核对配对码并点“允许”。不要填写登录令牌。</string>
+    <string name="pairing_help">配对说明</string>
+    <string name="pairing_help_body">扫码登录：电脑打开“设置 → 手机配对”并开启远程访问，再用手机扫描二维码。二维码过期时，请按下面的手动步骤操作。\n\n手动配对：\n1. 在手机打开的网页里点“申请配对”。\n2. 回到电脑的“设置 → 手机配对”，核对出现的配对码并点“允许”。\n3. 手机页面会自动进入 DSH。\n\n不要填写“登录令牌”：那是给电脑浏览器用的登录链接，手机扫码或点击“申请配对”都不需要它。</string>
     <string name="got_it">知道了</string>
     <string name="menu">菜单</string>
+    <string name="menu_diagnostics">页面诊断</string>
+    <string name="diagnostics_body">WebView 版本：%1$s\n地址：%2$s\n\n%3$s\n\n如果仍然看不到页面，请把这一页截图发给开发者。</string>
     <string name="refresh">刷新页面</string>
     <string name="open_in_browser">用系统浏览器打开</string>
     <string name="change_address">更换连接地址</string>
@@ -30,6 +34,7 @@
     <string name="web_load_failed">加载页面失败，请检查网络和连接地址。</string>
     <string name="web_script_error_hint">这通常是系统 WebView 版本较旧导致的。可以在菜单里选择“用系统浏览器打开”，或更新 Android System WebView 后重试。</string>
     <string name="webview_version">系统 WebView 版本：%1$s</string>
+    <string name="web_diagnostic_failed">无法读取页面状态，页面可能没有正常加载。</string>
     <string name="retry">重试</string>
     <string name="download_started">已开始下载</string>
     <string name="download_failed">下载失败</string>

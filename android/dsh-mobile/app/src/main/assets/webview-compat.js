@@ -267,6 +267,124 @@
     return copy;
   });
 
+  // String helpers (Chrome 85 / 111)
+  define(String.prototype, 'replaceAll', function (search, replacement) {
+    if (search instanceof RegExp) {
+      throw new TypeError('String.prototype.replaceAll cannot be called with a RegExp');
+    }
+    return String(this).split(String(search)).join(String(replacement));
+  });
+
+  function wellFormed(value) {
+    var input = String(value);
+    var output = '';
+    for (var i = 0; i < input.length; i += 1) {
+      var code = input.charCodeAt(i);
+      if (code >= 0xD800 && code <= 0xDBFF) {
+        var next = i + 1 < input.length ? input.charCodeAt(i + 1) : 0;
+        if (next >= 0xDC00 && next <= 0xDFFF) {
+          output += input.charAt(i) + input.charAt(i + 1);
+          i += 1;
+        } else {
+          output += '\uFFFD';
+        }
+      } else if (code >= 0xDC00 && code <= 0xDFFF) {
+        output += '\uFFFD';
+      } else {
+        output += input.charAt(i);
+      }
+    }
+    return output;
+  }
+  define(String.prototype, 'toWellFormed', function () { return wellFormed(this); });
+  define(String.prototype, 'isWellFormed', function () { return wellFormed(this) === String(this); });
+
+  // Intl.Segmenter is constructed at module scope by the chat UI (Chrome 87+).
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter !== 'function') {
+    Intl.Segmenter = function (locales, options) {
+      var granularity = options && options.granularity ? options.granularity : 'grapheme';
+      this.resolvedOptions = function () {
+        return { locale: 'en', granularity: granularity };
+      };
+      this.segment = function (input) {
+        var text = String(input);
+        var parts = [];
+        var pattern = granularity === 'word'
+          ? /(\s+|[A-Za-z0-9_]+|[^A-Za-z0-9_\s]+)/g
+          : null;
+        if (pattern) {
+          var match;
+          while ((match = pattern.exec(text)) !== null) {
+            parts.push({
+              segment: match[0],
+              index: match.index,
+              input: text,
+              isWordLike: /^[A-Za-z0-9_]+$/.test(match[0]),
+            });
+          }
+        } else {
+          var characters = Array.from(text);
+          var offset = 0;
+          characters.forEach(function (character) {
+            parts.push({ segment: character, index: offset, input: text, isWordLike: undefined });
+            offset += character.length;
+          });
+        }
+        return {
+          containing: function (position) {
+            for (var i = 0; i < parts.length; i += 1) {
+              var part = parts[i];
+              if (position >= part.index && position < part.index + part.segment.length) return part;
+            }
+            return undefined;
+          },
+          [Symbol.iterator]: function () { return parts[Symbol.iterator](); },
+        };
+      };
+    };
+  }
+
+  // WeakRef / FinalizationRegistry (Chrome 84+); holding a strong reference is a valid fallback.
+  if (typeof window.WeakRef !== 'function') {
+    window.WeakRef = function (target) { this._target = target; };
+    window.WeakRef.prototype.deref = function () { return this._target; };
+  }
+  if (typeof window.FinalizationRegistry !== 'function') {
+    window.FinalizationRegistry = function () {};
+    window.FinalizationRegistry.prototype.register = function () {};
+    window.FinalizationRegistry.prototype.unregister = function () { return false; };
+  }
+
+  if (typeof Array.fromAsync !== 'function') {
+    define(Array, 'fromAsync', function (iterable) {
+      var items = Array.from(iterable);
+      return Promise.all(items).then(function (values) {
+        if (typeof this === 'function' && this !== Array) return new this(values);
+        return values;
+      }.bind(this));
+    });
+  }
+  define(Error, 'isError', function (value) {
+    return value instanceof Error || Object.prototype.toString.call(value) === '[object Error]';
+  });
+
+  if (typeof Intl !== 'undefined' && typeof Intl.ListFormat !== 'function') {
+    Intl.ListFormat = function () {
+      this.format = function (items) { return Array.from(items).join(', '); };
+    };
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID !== 'function' && typeof crypto.getRandomValues === 'function') {
+    define(crypto, 'randomUUID', function () {
+      var bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0F) | 0x40;
+      bytes[8] = (bytes[8] & 0x3F) | 0x80;
+      var hex = '';
+      for (var i = 0; i < bytes.length; i += 1) hex += ('0' + bytes[i].toString(16)).slice(-2);
+      return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+    });
+  }
+
   // Object.groupBy / Map.groupBy
   define(Object, 'groupBy', function (items, callback) {
     var result = Object.create(null);

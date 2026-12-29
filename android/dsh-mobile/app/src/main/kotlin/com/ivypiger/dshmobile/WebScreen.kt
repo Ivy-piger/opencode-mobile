@@ -28,8 +28,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,6 +47,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.delay
 import org.json.JSONTokener
 
 private class WebViewHolder {
@@ -80,6 +86,9 @@ fun WebScreen(
     var canGoBack by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var scriptFailure by remember { mutableStateOf<String?>(null) }
+    var diagnosticReport by remember { mutableStateOf<String?>(null) }
+    var pageGeneration by remember { mutableStateOf(0) }
+    var helpOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var pairingHintVisible by remember(url) { mutableStateOf(showPairingHint) }
@@ -89,6 +98,7 @@ fun WebScreen(
     val webViewVersion = remember {
         WebView.getCurrentWebViewPackage()?.versionName ?: "未知"
     }
+    val browserPairingUrl = remember(url) { ConnectionUrl.baseAddress(url) ?: url }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val callback = pendingFileCallback
@@ -163,6 +173,51 @@ fun WebScreen(
         holder.webView?.goBack()
     }
 
+    LaunchedEffect(pageGeneration, url) {
+        if (pageGeneration == 0) return@LaunchedEffect
+        delay(PAGE_HEALTH_DELAY_MS)
+        val loadedView = holder.webView ?: return@LaunchedEffect
+        try {
+            loadedView.evaluateJavascript(PAGE_HEALTH_SCRIPT) { raw ->
+                if (holder.webView !== loadedView) return@evaluateJavascript
+                val message = try {
+                    if (raw == null || raw == "null") null
+                    else JSONTokener(raw).nextValue() as? String
+                } catch (_: Exception) {
+                    null
+                }
+                if (!message.isNullOrBlank()) scriptFailure = message
+            }
+        } catch (_: Exception) {
+            scriptFailure = context.getString(R.string.web_diagnostic_failed)
+        }
+    }
+
+    fun inspectPage() {
+        val current = holder.webView
+        if (current == null) {
+            diagnosticReport = context.getString(R.string.web_diagnostic_failed)
+            return
+        }
+        try {
+            current.evaluateJavascript(PAGE_DIAGNOSTIC_SCRIPT) { raw ->
+                val details = try {
+                    if (raw == null || raw == "null") "" else JSONTokener(raw).nextValue() as? String ?: raw
+                } catch (_: Exception) {
+                    raw ?: ""
+                }
+                diagnosticReport = context.getString(
+                    R.string.diagnostics_body,
+                    webViewVersion,
+                    Uri.parse(url).authority ?: url,
+                    details,
+                )
+            }
+        } catch (_: Exception) {
+            diagnosticReport = context.getString(R.string.web_diagnostic_failed)
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -194,6 +249,20 @@ fun WebScreen(
                         onDismissRequest = { menuOpen = false },
                     ) {
                         DropdownMenuItem(
+                            text = { Text(stringResource(R.string.menu_diagnostics)) },
+                            onClick = {
+                                menuOpen = false
+                                inspectPage()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.pairing_help)) },
+                            onClick = {
+                                menuOpen = false
+                                helpOpen = true
+                            },
+                        )
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.refresh)) },
                             onClick = {
                                 menuOpen = false
@@ -206,7 +275,7 @@ fun WebScreen(
                             text = { Text(stringResource(R.string.open_in_browser)) },
                             onClick = {
                                 menuOpen = false
-                                openExternal(context, url)
+                                openExternal(context, browserPairingUrl)
                             },
                         )
                         DropdownMenuItem(
@@ -311,6 +380,7 @@ fun WebScreen(
                                         scriptFailure = null
                                         isLoading = true
                                         canGoBack = view?.canGoBack() == true
+                                        pageGeneration += 1
                                         if (!documentStartSupported) {
                                             view?.evaluateJavascript(compatScript, null)
                                         }
@@ -321,19 +391,6 @@ fun WebScreen(
                                         isLoading = false
                                         canGoBack = loadedView.canGoBack()
                                         CookieManager.getInstance().flush()
-                                        loadedView.postDelayed({
-                                            if (holder.webView !== loadedView) return@postDelayed
-                                            loadedView.evaluateJavascript(PAGE_HEALTH_SCRIPT) { raw ->
-                                                if (holder.webView !== loadedView) return@evaluateJavascript
-                                                val message = try {
-                                                    if (raw == null || raw == "null") null
-                                                    else JSONTokener(raw).nextValue() as? String
-                                                } catch (_: Exception) {
-                                                    null
-                                                }
-                                                if (!message.isNullOrBlank()) scriptFailure = message
-                                            }
-                                        }, PAGE_HEALTH_DELAY_MS)
                                     }
 
                                     override fun onReceivedError(
@@ -420,13 +477,13 @@ fun WebScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
                                 )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = stringResource(R.string.webview_version, webViewVersion),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.webview_version, webViewVersion),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             Spacer(Modifier.height(20.dp))
                             Button(
                                 onClick = {
@@ -440,30 +497,114 @@ fun WebScreen(
                             TextButton(onClick = onEditConnection) {
                                 Text(stringResource(R.string.change_address))
                             }
-                            TextButton(onClick = { openExternal(context, url) }) {
+                            TextButton(onClick = { openExternal(context, browserPairingUrl) }) {
                                 Text(stringResource(R.string.open_in_browser))
                             }
                         }
                     }
                 }
             }
+            if (helpOpen) {
+                AlertDialog(
+                    onDismissRequest = { helpOpen = false },
+                    title = { Text(stringResource(R.string.pairing_help)) },
+                    text = { Text(stringResource(R.string.pairing_help_body)) },
+                    confirmButton = {
+                        TextButton(onClick = { helpOpen = false }) {
+                            Text(stringResource(R.string.got_it))
+                        }
+                    },
+                )
+            }
+            if (diagnosticReport != null) {
+                AlertDialog(
+                    onDismissRequest = { diagnosticReport = null },
+                    title = { Text(stringResource(R.string.menu_diagnostics)) },
+                    text = {
+                        Text(
+                            text = diagnosticReport.orEmpty(),
+                            modifier = Modifier
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { diagnosticReport = null }) {
+                            Text(stringResource(R.string.got_it))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                diagnosticReport = null
+                                loadError = null
+                                scriptFailure = null
+                                holder.webView?.reload()
+                            },
+                        ) {
+                            Text(stringResource(R.string.retry))
+                        }
+                    },
+                )
+            }
         }
     }
 }
 
-private const val PAGE_HEALTH_DELAY_MS = 10000L
+private const val PAGE_HEALTH_DELAY_MS = 12000L
 
 private const val PAGE_HEALTH_SCRIPT = """
 (function () {
   try {
-    var root = document.getElementById('root');
-    var text = root ? (root.innerText || root.textContent || '') : (document.body ? document.body.innerText : '');
-    if (text && text.replace(/\s+/g, '').length > 0) return '';
+    var root = document.getElementById('root') || document.body;
+    if (root) {
+      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+      var guard = 0;
+      while (walker.nextNode() && guard < 6000) {
+        guard += 1;
+        var node = walker.currentNode;
+        var text = (node.nodeValue || '').replace(/\s+/g, '');
+        if (!text) continue;
+        var parent = node.parentElement;
+        if (!parent) continue;
+        var style = window.getComputedStyle(parent);
+        if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') === 0) continue;
+        var range = document.createRange();
+        range.selectNodeContents(node);
+        var rect = range.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) continue;
+        if (rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth) continue;
+        return '';
+      }
+    }
     var errors = window.__dshMobileErrors || [];
-    if (errors.length > 0) return errors.slice(-2).join(' | ').slice(0, 500);
+    if (errors.length > 0) return '页面脚本报错：' + errors.slice(-2).join(' | ').slice(0, 500);
     return '页面已加载，但没有可显示的内容。';
   } catch (error) {
-    return '';
+    return '页面检测出错：' + (error && error.message ? error.message : String(error));
+  }
+})()
+"""
+
+private const val PAGE_DIAGNOSTIC_SCRIPT = """
+(function () {
+  try {
+    var root = document.getElementById('root') || document.body;
+    var text = ((root && root.innerText) || '').replace(/\s+/g, ' ').trim();
+    var errors = window.__dshMobileErrors || [];
+    var style = window.getComputedStyle(document.body);
+    var rootStyle = window.getComputedStyle(document.documentElement);
+    var lines = [];
+    lines.push('页面地址：' + location.origin + location.pathname);
+    lines.push('页面尺寸：' + window.innerWidth + '×' + window.innerHeight + '，缩放 ' + (window.devicePixelRatio || 1));
+    lines.push('根节点子元素：' + (root ? root.childElementCount : 0) + '，页面文字长度：' + text.length);
+    lines.push('页面背景：' + style.backgroundColor + ' / ' + rootStyle.backgroundColor);
+    lines.push('文字样例：' + (text ? text.slice(0, 220) : '（空）'));
+    lines.push('脚本错误：' + (errors.length ? errors.slice(-3).join(' | ').slice(0, 700) : '无'));
+    lines.push('浏览器标识：' + navigator.userAgent);
+    return lines.join('\n');
+  } catch (error) {
+    return '诊断脚本出错：' + (error && error.message ? error.message : String(error));
   }
 })()
 """
