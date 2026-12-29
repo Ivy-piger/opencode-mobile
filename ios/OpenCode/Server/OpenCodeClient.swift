@@ -105,8 +105,12 @@ nonisolated struct OpenCodeClient: Sendable {
   var stopShell: @Sendable (_ server: OpenCodeServer, _ directory: String, _ shellID: String) async throws(OpenCodeClientError) -> Void
   /// Running background jobs in the session's tree (`descendants`).
   var runningJobs: @Sendable (_ server: OpenCodeServer, _ sessionID: String) async throws(OpenCodeClientError) -> [OpenCodeJob]
+  /// Running background jobs across every session on the server.
+  var allRunningJobs: @Sendable (_ server: OpenCodeServer) async throws(OpenCodeClientError) -> [OpenCodeJob]
   /// Cancels a running job and the work it started (a whole Code Mode script).
   var cancelJob: @Sendable (_ server: OpenCodeServer, _ jobID: String) async throws(OpenCodeClientError) -> Void
+  /// The session's goal; nil without one. Throws when the server has no goal plugin.
+  var goal: @Sendable (_ server: OpenCodeServer, _ directory: String, _ sessionID: String) async throws(OpenCodeClientError) -> OpenCodeGoal?
   /// Moves the session's blocking shells to the background. A no-op when the session is idle.
   var moveToBackground: @Sendable (_ server: OpenCodeServer, _ sessionID: String) async throws(OpenCodeClientError) -> Void
   var viewSession: @Sendable (_ server: OpenCodeServer, _ sessionID: String, _ idle: Int64) async throws(OpenCodeClientError) -> Void
@@ -175,6 +179,9 @@ nonisolated struct OpenCodeClient: Sendable {
     _ mentions: OpenCodeAutocompleteMentions,
     _ delivery: OpenCodeDelivery
   ) async throws(OpenCodeClientError) -> Void = { _, _, _, _, _, _ in }
+  /// One model reply about the session, with no tools and nothing added to
+  /// its history (`POST /api/session/{id}/generate`).
+  var generate: @Sendable (_ server: OpenCodeServer, _ sessionID: String, _ prompt: OpenCodeGeneration) async throws(OpenCodeClientError) -> String = { _, _, _ in "" }
   /// A previously decoded Markdown image for `cacheKey`, if cached in memory.
   var cachedMarkdownImage: @Sendable (_ cacheKey: String) -> UIImage? = { _ in nil }
   /// Decodes a `data:image/` URL or fetches and caches a Markdown image from `server`, at the size rows show.
@@ -237,7 +244,9 @@ nonisolated extension OpenCodeClient: DependencyKey, TestDependencyKey {
     shellOutput: requestShellOutput,
     stopShell: requestStopShell,
     runningJobs: requestRunningJobs,
+    allRunningJobs: requestAllRunningJobs,
     cancelJob: requestCancelJob,
+    goal: requestGoal,
     moveToBackground: requestMoveToBackground,
     viewSession: requestViewSession,
     contextUsage: requestContextUsage,
@@ -269,6 +278,7 @@ nonisolated extension OpenCodeClient: DependencyKey, TestDependencyKey {
       try await requestRootSessions(server, search: search, includeEmptySearch: false, limit: limit)
     },
     sendCommand: requestSendCommand,
+    generate: requestGenerate,
     cachedMarkdownImage: {
       @Dependency(\.transcriptImageCache) var cache
       return cache.image(forKey: markdownPixelKey($0))
@@ -289,7 +299,9 @@ nonisolated extension OpenCodeClient: DependencyKey, TestDependencyKey {
     client.contextUsage = { _, _ in .inconclusive }
     client.moveToBackground = { _, _ in }
     client.runningJobs = { _, _ in [] }
+    client.allRunningJobs = { _ in [] }
     client.cancelJob = { _, _ in }
+    client.goal = { _, _, _ in nil }
     client.defaultDirectory = { _ in nil }
     client.moveSession = { _, _, _ throws(OpenCodeClientError) in throw OpenCodeClientError(message: "Unstubbed") }
     client.serverCapabilities = { _ in OpenCodeServerCapabilities(location: nil, mcpServers: [], skills: [], accounts: []) }

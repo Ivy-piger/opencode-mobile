@@ -150,8 +150,7 @@ native renderers supply content, not another viewer or set of actions.
   tapped, keeps playing meanwhile, and opens the share sheet when it lands.
 
 `VideoPage` borrows the selected player (including a live `FilePlayback` lent by
-`InlineVideoPlayerController` and its `StreamingFileLoader`, which chunks large reads
-sequentially in 2 MB `Range` windows with `If-Range` and retry). It renders in
+`InlineVideoPlayerController` and its `StreamingFileLoader`, backed by `VideoStreamCache` (1.5 GB LRU APFS sparse-file range cache in `Caches/VideoStreams`, ETag-keyed, promoted to `file://` once complete and reused for gap-only Save/Share): 16 MiB `Range` windows (2 MiB for poster/head warming), decoupled from individual `AVAssetResourceLoadingRequest` cancellations, adaptive 4×4 MiB when a single flow falls below the clip's bitrate and multi-flow adds ≥25%, 48 MiB read-ahead (96 MiB on disk while paused), and paced 256 KiB / 1 MiB-per-turn disk drains with `If-Range` and retry). It renders in
 `PlayerLayerView` (`VideoSurfaceView.swift`) inside a real `UIScrollView` for pinch and
 double-tap zoom, with unified Liquid Glass transport (`MediaPlayerControls`,
 `MediaViewerChrome`), AirPlay (`AirPlayRouteMonitor`), and Picture in Picture
@@ -281,7 +280,7 @@ image markers. A text-only or hidden session, a settled viewport, or a deallocat
 controller cannot keep another session’s gallery waiting. Visibility passes release
 holds even when no marker remains to ask for the visible rectangle.
 
-The images a reply names preview under the block that first names them (`AgentImageGallery`, `AgentFiles/`): images in the session's folder in a bento (`AgentImageBento`, below), a file outside the folder (or deferred under Low Data Mode / expensive Low Power Mode until tapped) as a **Tap to load** card that is never read before the tap (`AgentImagePreviews.allow`, `AgentImagePreviews.isDeferredByNetwork`), a path confirmed missing (authoritative 404 JSON `FileNotFoundError` / `BlobNotFoundError`, external 404/410, non-image MIME, 0-byte, or corrupt body; bare 404 is treated as transient) hidden at 0 pt with zero phantom block gap (`MediaAvailability`, `MarkdownFlow`, `MediaStack`; replies whose blocks are all hidden collapse to 1 px via `CollapsibleRowInsets`, while user-sent missing files stay visible as **Media unavailable**), and other files, `.svg`, over-limit or over 25 MB images as file cards. Outside-project local files are checked via a streaming, bounded `GET /api/fs/list?path=<parent>` without `location[directory]` (`FolderListingScanner`; server `fs.list` omits symlinks, so outside-project symlinks are treated as missing), showing **Tap to load** only when listed and **Not found** only if an explicit tap 404s. `.text` code paths are never probed. Missing/unready items re-check when a run settles, a tool completes, or the scene returns to the foreground (`MediaAvailability.bumpGeneration`, `AgentImagePreviews.recheckMissing`, `MarkdownImageLoader.recheckMissing`). Automatic background probes and pixel prefetches set `allowsConstrainedNetworkAccess = false` (`AgentImageDownload.Failure.constrained`, never retried automatically; a refused recheck leaves the new sighting unconfirmed so tapping fetches the current file). Network-deferred cards announce “Deferred for Low Data Mode” (distinct from “Outside the project”), retry bounded when `NetworkPathMonitor` reports an unconstrained path, and allow constrained access immediately when tapped (**Tap to load**) or opened in the file viewer.
+The images a reply names preview under the block that first names them (`AgentImageGallery`, `AgentFiles/`): images in the session's folder in a bento (`AgentImageBento`, below), a file outside the folder automatically once its parent folder listing confirms it exists (anchored via `AgentFileReference.Target.anchored` / `AgentFileLoader.readRequests` to the server's already-booted default directory or a shared temp root, with a single direct-parent 404 fallback for symlinked folders), a file deferred under Low Data Mode / expensive Low Power Mode as a **Tap to load** card until tapped (`AgentImagePreviews.allow`, `AgentImagePreviews.isDeferredByNetwork`), a path confirmed missing (authoritative 404 JSON `FileNotFoundError` / `BlobNotFoundError`, external 404/410, non-image MIME, 0-byte, or corrupt body; bare 404 is treated as transient) hidden at 0 pt with zero phantom block gap (`MediaAvailability`, `MarkdownFlow`, `MediaStack`; replies whose blocks are all hidden collapse to 1 px via `CollapsibleRowInsets`, while user-sent missing files stay visible as **Media unavailable**), and other files, `.svg`, over-limit or over 25 MB images as file cards. Outside-project local files are checked via a streaming, bounded `GET /api/fs/list?path=<parent>` without `location[directory]` (`FolderListingScanner`; server `fs.list` omits symlinks, so outside-project symlinks are treated as missing), auto-loading images and inline videos once listed (showing **Tap to load** only when deferred by Low Data Mode, and **Not found** only if an explicit tap 404s). `.text` code paths are never probed. Missing/unready items re-check when a run settles, a tool completes, or the scene returns to the foreground (`MediaAvailability.bumpGeneration`, `AgentImagePreviews.recheckMissing`, `MarkdownImageLoader.recheckMissing`). Automatic background probes and pixel prefetches set `allowsConstrainedNetworkAccess = false` (`AgentImageDownload.Failure.constrained`, never retried automatically; a refused recheck leaves the new sighting unconfirmed so tapping fetches the current file). Network-deferred cards announce “Deferred for Low Data Mode”, retry bounded when `NetworkPathMonitor` reports an unconstrained path, and allow constrained access immediately when tapped (**Tap to load**) or opened in the file viewer.
 
 Reads follow what's on screen, not what's mounted (a reply's blocks are laid out eagerly in one cell): each preview carries an `AgentImageMarker`, and the list (an `AgentImageViewport`) marks on every scroll and layout which markers lie within half a screen of the part between the header and composer (`AgentImageVisibility`); only those hold a read (those inside the visible part ahead of the margin's), and only those hold pixels (pinned while on screen; off screen, a tile shows its placeholder and the image lives only in the cost-limited cache, and pixels it let go are owed to every place until a read brings them). Nothing counts as on screen until the session's opening has settled, so previews never change cells while the list lands. `AgentImagePreviews.shared` reads with `GET /api/fs/read` through its own ephemeral session with no URL cache (`AgentImageDownload.session`), three at a time, each read a generation (a cancelled read stays counted until it ends, and neither it nor its late shape touches its replacement), letting go of one nobody waits on half a second after it leaves the screen. Each place an image is named is a sighting (`AgentImageSighting`: the reply and the path, also its media ID, so two replies fly from their own thumbnails): a new place rechecks the file (sending the server's ETag/Last-Modified when it gave any, a 304 keeping what's shown) while the pixels already read stay up (`rechecking`; a tap then opens the viewer, which reads the file itself), since agents overwrite renders in place; a missing or unreadable file is tried again in a new place (it keeps its marker on its card), a read that failed on the way (a recheck too, which stays unconfirmed) is retried after 2, 8 and 30 s while on screen, and a file found gone loses its pixels; full screen pages only through images read and confirmed for the reply.
 
@@ -424,6 +423,49 @@ whether to use it, and servers without it keep sending inline base64:
   outbox, `OpenCodeOutgoingAttachment.promptURI` resends `uri: "media:<hash>"` in
   `POST /api/session/:id/prompt`.
 
+#### Compact Image Previews (experimental, `compactImagePreviews`)
+
+Off, a tile downloads its whole `media:` original as soon as its message is built. On, for
+`media:` references only (inline `data:` images are already in the message):
+
+- **Copies.** A tile asks `GET /api/experimental/media/:hash/:variant` for a WebP copy
+  (`MediaPreviewSize`: `320w`, `640w`, `1280w`; `MediaPreviewLoader`) once it's within half a
+  screen, and stops when it leaves. Copies live in `Caches/media-previews` (64 MiB). A copy's
+  image scale stays under 1, which is what tells the viewer there's an original.
+- **Turns.** What's in view goes before what's near; one at a time until the link's speed is
+  known and while a reply streams, else three. None starts while the session on screen reads
+  its messages (`SessionTextPriority`, `MediaPriority`; a read past 15 s counts as stuck, and one
+  under a pushed subagent doesn't count).
+- **Slow links.** Below 400 kbit/s per server (`MediaLinkSpeed`, back above 800, expiring after 5 min;
+  a single unmeasured sample must take at least 1 s, or two consecutive samples of at least 16 KiB,
+  so one jittery small copy doesn't flip a fast link), or in Low Data Mode, a tile shows **Load Image**
+  (with the preview's byte cap only once the server is known to serve copies) and waits for a tap.
+  While tiles wait on a slow link, the smallest copy of one is loaded every 20 s (including during
+  an active run, pausing only for transcript reads) to notice that it recovered.
+- **Originals.** The viewer shows the largest copy, then the original (on a slow link only
+  once zoomed; a zoom never starts one over that is on its way). The filmstrip takes the original
+  if the phone has it, else `320w`; it downloads an original only for `original_smaller` or on a
+  server without copies when the link isn't holding images. The viewer's Save, Share and Copy Image, a tile's
+  Save to Photos and drags take the original or fail; none passes on a copy. A tile's Copy Image and
+  Share pass on the picture shown, as with the experiment off.
+  `BlobDownload` resumes a cut one with `Range` and `If-Range`, starts over on a 200 (servers
+  that ignore `Range`), a 416 or another part, and checks the SHA-256. One over 25 MiB fails at
+  once and keeps nothing; a memory warning drops what cut ones hold.
+- **Sizes.** `width` and `height` may be missing: the tile then takes its shape from the copy.
+
+| Answer to a copy | The app |
+| --- | --- |
+| 200 | shows it |
+| 422 `original_smaller` | loads the original |
+| 422 otherwise | loads the original, on a slow link after a tap |
+| 422 `unsupported`, 404 without `FileNotFoundError`, 200 that isn't an image, 503 `ServiceUnavailableError` for `media_blob` without `Retry-After` | this server makes none: originals (after a tap when holding images), and no more questions for five minutes |
+| 404 `FileNotFoundError` | **Media unavailable** |
+| any other 503, 408, 429, 502, 504, 520–527, 530 | asks twice more (1–10 s apart), then as 422 |
+| any other 5xx, 200 with more bytes than the copy can have | as 422 |
+| no answer | asks up to four times more, sooner if the server answers anything, then **Couldn’t load image**; at once if asking again can't help |
+
+A server without copies costs one small request every five minutes; its originals load as with
+the experiment off, once near the screen. Tests: `MediaPreviewTests.swift`.
 - Images and video fly out of what was tapped over the session, the Photos way. Opening
   an image dismisses the keyboard; the status bar turns light over the dark room and hides
   while the photo viewer's controls are hidden.

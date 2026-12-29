@@ -559,7 +559,11 @@ private struct MediaViewerPage: View {
   }
 
   private func zoomChanged(_ isZoomed: Bool) {
-    if isSelected { viewer.isZoomed = isZoomed }
+    guard isSelected else { return }
+    viewer.isZoomed = isZoomed
+    if isZoomed, let page = store.preview.page(id), MediaReferenceResolver.showsCopy(page, server: store.preview.server) {
+      store.send(.zoomed(pageID: id))
+    }
   }
 
   private func frameChanged(_ frame: CGRect) {
@@ -737,7 +741,7 @@ final class MediaViewerPlayer {
       guard let next else { return }
       if !wants { next.setAudioActive(false) } else if self?.isHeard == true { next.setAudioActive(true) }
     }
-    observer.attach(to: next.player)
+    observer.attach(to: next.player, loader: next.loader)
   }
 
   /// Says once that the controls must stay; every use while they may go

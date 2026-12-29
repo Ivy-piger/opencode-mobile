@@ -223,6 +223,12 @@ LAB_COMMANDS = [
     {"name": "share", "description": "Create a shareable session link"},
     {"name": "init", "description": "Generate or update AGENTS.md"},
 ]
+# `POST /api/session/{id}/generate`: the `/btw` answer whose word the question holds.
+LAB_SIDE_ANSWERS = {
+    "retry": "Up to **three times**, waiting 1, 2, then 4 seconds.\n\n- A `4xx` reply is never retried\n- Each wait has a little jitter",
+    "test": "Not yet. `RetryTests` covers the backoff, but nothing checks a dropped connection.",
+    "": "Yes. The session already covers it, so nothing else needs to change.",
+}
 LAB_AUTOCOMPLETE_FILES = [
     "OpenCode/Views/Composer/ComposerView.swift",
     "OpenCode/Views/Composer/ComposerAutocomplete.swift",
@@ -1519,6 +1525,8 @@ class Fixture(approvals.Fixture):
             self.lab_jobs = {}
             self.lab_job_child_running = False
             self.job_cancels = []
+            # The session's goal (`/lab/goal`), or None.
+            self.goal = None
             self.uploads = []
             self.file_ranges = False
             self.file_revision = ""
@@ -1535,6 +1543,9 @@ class Fixture(approvals.Fixture):
             self.queue_admission_delay = 2
             # Seconds an idle prompt waits in the inbox before delivery (`/lab/idle-admission`).
             self.idle_admission_delay = 0
+            # `/lab/side-questions`: seconds a `/btw` answer takes, and how many to fail next.
+            self.generate_delay = 1.5
+            self.generate_failures = 0
             # `/lab/showcase`: its run, the subagent it holds, and its background shells.
             self.showcase = {"startedAt": None, "durationMs": 0, "active": False, "fired": 0, "lateMs": 0}
             self.showcase_running = False
@@ -1660,7 +1671,7 @@ class Fixture(approvals.Fixture):
                          sheetActions=copy.deepcopy(self.sheet_actions), forked=self.forked, interrupts=self.interrupts,
                          interruptResumed=getattr(self, "last_interrupt_resume", None),
                          goneFolder=getattr(self, "gone_folder", None), moves=copy.deepcopy(getattr(self, "moves", [])),
-                         jobs=copy.deepcopy(list(self.lab_jobs.values())), jobCancels=list(self.job_cancels))
+                         jobs=copy.deepcopy(list(self.lab_jobs.values())), jobCancels=list(self.job_cancels), goal=copy.deepcopy(self.goal))
             state.update(playground={"working": self.pg_working, "continuous": self.pg_continuous, "active": self.pg_active,
                                      "tps": self.pg_tps, "delayMs": int(self.pg_delay * 1000),
                                      "log": copy.deepcopy(self.pg_log)}, appearance=self.appearance,
@@ -2321,6 +2332,33 @@ Check `OpenCode/SessionView.swift` alongside `ConfigPermissionV1` — **bold lea
                 self.settle_job(identifier, "cancelled")
         return 204, None
 
+    def set_goal(self, goal):
+        """`/lab/goal {goal}`: the session's goal, or null for none, announced
+        with `rpc.opencode.goal.changed` as the goal plugin does."""
+        if goal is not None and (not isinstance(goal, dict) or set(goal) - {"objective", "status", "reason"}
+                                 or not isinstance(goal.get("objective"), str)
+                                 or goal.get("status") not in ("active", "paused", "complete")):
+            raise ValueError("Expected {goal: {objective, status: active | paused | complete, reason?} | null}")
+        with self.condition:
+            self.goal = goal
+            data = {"sessionID": ROOT}
+            if goal is not None:
+                data["goal"] = copy.deepcopy(goal)
+            self.push("rpc.opencode.goal.changed", data)
+            return {"goal": copy.deepcopy(goal)}
+
+    def goal_command(self, text):
+        """`/goal pause`, `resume` and `clear`: 204, then the change."""
+        with self.condition:
+            goal = copy.deepcopy(self.goal)
+        if text == "clear":
+            self.set_goal(None)
+        elif goal is not None and text == "pause":
+            self.set_goal({**goal, "status": "paused", "reason": "Paused by you"})
+        elif goal is not None and text == "resume":
+            self.set_goal({"objective": goal["objective"], "status": "active"})
+        return 204, None
+
     def interrupt_job_child(self):
         """Stop on the background-jobs subagent: it ends interrupted, and so does its job."""
         with self.condition:
@@ -2407,6 +2445,8 @@ Check `OpenCode/SessionView.swift` alongside `ConfigPermissionV1` — **bold lea
         info.pop("model", None)
         if "model" in record:
             info["model"] = record["model"]
+        if "agent" in record:
+            info["agent"] = record["agent"]
         return info
 
     def mention_sessions(self, roots, search):
@@ -3603,7 +3643,7 @@ Check `OpenCode/SessionView.swift` alongside `ConfigPermissionV1` — **bold lea
                 self.report_sessions[identifier] = {"title": "New session", "directory": directory, "created": now, "updated": now}
                 self.push("session.created", {"sessionID": identifier})
                 return 200, {"data": self.report_session(identifier)}
-        match = re.fullmatch(r"/api/session/(ses_lab_report_\d+)(/prompt|/model)?", path)
+        match = re.fullmatch(r"/api/session/(ses_lab_report_\d+)(/prompt|/model|/agent)?", path)
         if not match:
             return None
         with self.condition:
@@ -3627,6 +3667,12 @@ Check `OpenCode/SessionView.swift` alongside `ConfigPermissionV1` — **bold lea
                     return 422, {"error": "Expected {model: {id, providerID, variant?}}"}
                 record["model"] = model
                 return 200, {"data": self.report_session(match[1])}
+            if method == "POST" and match[2] == "/agent":
+                if not isinstance(body, dict) or set(body) != {"agent"} or not isinstance(body["agent"], str):
+                    return 422, {"error": "Expected {agent: string}"}
+                record["agent"] = body["agent"]
+                self.agent_switches.append(body["agent"])
+                return 204, None
             if method == "POST" and match[2]:
                 if not isinstance(body, dict) or not isinstance(body.get("id"), str) or not isinstance(body.get("text"), str):
                     return 422, {"error": "Expected a prompt id and text"}
@@ -3860,6 +3906,10 @@ Check `OpenCode/SessionView.swift` alongside `ConfigPermissionV1` — **bold lea
             return self.clear_revert()
         if method == "POST" and path == f"/api/session/{ROOT}/interrupt":
             return self.interrupt()
+        if method == "POST" and path == "/api/rpc/opencode.goal/get":
+            session = body.get("input", {}).get("sessionID") if isinstance(body, dict) else None
+            with self.condition:
+                return 200, {"output": copy.deepcopy(self.goal) if session == ROOT else None}
         job_cancel = re.fullmatch(r"/api/experimental/job/([^/]+)/cancel", path)
         if method == "POST" and job_cancel:
             return self.cancel_job(job_cancel[1])
@@ -3880,6 +3930,8 @@ Check `OpenCode/SessionView.swift` alongside `ConfigPermissionV1` — **bold lea
         if method == "POST" and path == f"/api/session/{ROOT}/command":
             if not isinstance(body, dict) or not isinstance(body.get("name"), str) or not isinstance(body.get("text"), str):
                 return 422, {"error": "Expected {name, text}"}
+            if body["name"] == "goal" and body["text"] in ("pause", "resume", "clear"):
+                return self.goal_command(body["text"])
             with self.condition:
                 command_id = f"msg_lab_command_{len(self.command_posts) + 1}"
                 self.command_posts.append({
@@ -3898,6 +3950,21 @@ Check `OpenCode/SessionView.swift` alongside `ConfigPermissionV1` — **bold lea
                 })
                 self.push("session.message.content.updated", {"sessionID": ROOT, "messageID": command_id})
                 return 204, None
+        generate = re.fullmatch(r"/api/session/([^/]+)/generate", path)
+        if method == "POST" and generate:
+            if not isinstance(body, dict) or not isinstance(body.get("prompt"), str):
+                return 422, {"error": "Expected {prompt}"}
+            with self.condition:
+                delay = self.generate_delay
+                fails = self.generate_failures > 0
+                if fails:
+                    self.generate_failures -= 1
+            time.sleep(delay)
+            if fails:
+                return 503, {"_tag": "ServiceUnavailableError", "message": "The model is overloaded. Try again in a moment."}
+            question = body["prompt"].rsplit("\n\n", 1)[-1].lower()
+            answer = next((text for word, text in LAB_SIDE_ANSWERS.items() if word in question), LAB_SIDE_ANSWERS[""])
+            return 200, {"data": {"text": answer}}
         if method == "DELETE" and path == f"/api/session/{FORK}":
             with self.condition:
                 if not self.forked:
@@ -6549,7 +6616,7 @@ class Handler(approvals.Handler):
             return self.respond(*self.server.fixture.interrupt(resume=resume))
         if path == "/api/experimental/fs/write":
             return self.write_file()
-        if path not in ("/lab/first-user", "/lab/files", "/lab/upload", "/lab/select", "/lab/reply-delay", "/lab/queue-tail", "/lab/idle-admission", "/lab/window-stream", "/lab/table-stream", "/lab/tool-burst", "/lab/arrivals", "/lab/turn", "/lab/tall-arrival", "/lab/browsing-update", "/lab/image-reply", "/lab/delegations", "/lab/live-tool", "/lab/mark", "/lab/context", "/lab/models", "/lab/voice-models", "/lab/project", "/lab/folder-gone", "/lab/report-failures", "/lab/send-failures", "/lab/page-failures", "/lab/background-work", "/lab/jobs", "/lab/play", "/lab/appearance", "/lab/live", "/lab/catch-up", "/lab/viewed", "/lab/reconnect", "/lab/deliver-notices", "/lab/header-style", "/lab/showcase", "/lab/shell-glyph", "/lab/stream-text", "/lab/time-scale", "/lab/outside-send", "/lab/auth", "/lab/latency", "/lab/other-session", "/lab/mentions", "/lab/session-history", "/lab/folders", "/lab/replay", "/lab/capture"):
+        if path not in ("/lab/first-user", "/lab/files", "/lab/upload", "/lab/select", "/lab/reply-delay", "/lab/queue-tail", "/lab/idle-admission", "/lab/side-questions", "/lab/window-stream", "/lab/table-stream", "/lab/tool-burst", "/lab/arrivals", "/lab/turn", "/lab/tall-arrival", "/lab/browsing-update", "/lab/image-reply", "/lab/delegations", "/lab/live-tool", "/lab/mark", "/lab/context", "/lab/models", "/lab/voice-models", "/lab/project", "/lab/folder-gone", "/lab/report-failures", "/lab/send-failures", "/lab/page-failures", "/lab/background-work", "/lab/jobs", "/lab/goal", "/lab/play", "/lab/appearance", "/lab/live", "/lab/catch-up", "/lab/viewed", "/lab/reconnect", "/lab/deliver-notices", "/lab/header-style", "/lab/showcase", "/lab/shell-glyph", "/lab/stream-text", "/lab/time-scale", "/lab/outside-send", "/lab/auth", "/lab/latency", "/lab/other-session", "/lab/mentions", "/lab/session-history", "/lab/folders", "/lab/replay", "/lab/capture"):
             return super().do_POST()
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -6584,6 +6651,10 @@ class Handler(approvals.Handler):
                 return self.respond(200, self.server.fixture.end_background_work(body))
             if path == "/lab/jobs":
                 return self.respond(200, self.server.fixture.run_jobs(body))
+            if path == "/lab/goal":
+                if not isinstance(body, dict) or set(body) != {"goal"}:
+                    raise ValueError("Expected {goal}")
+                return self.respond(200, self.server.fixture.set_goal(body["goal"]))
             if path == "/lab/files":
                 if not isinstance(body, dict) or set(body) - {"ranges", "revision", "bytesPerSecond", "releaseImages", "holdImages", "latencyMs", "holdImageLinks"}:
                     raise ValueError("Expected {ranges?: boolean, bytesPerSecond?: 0...100000000, releaseImages?: true, latencyMs?: 0...5000}")
@@ -6751,6 +6822,17 @@ class Handler(approvals.Handler):
                 with self.server.fixture.condition:
                     self.server.fixture.idle_admission_delay = body["ms"] / 1000
                 return self.respond(200, {"ms": body["ms"]})
+            if path == "/lab/side-questions":
+                if not isinstance(body, dict) or not body or set(body) - {"ms", "failures"}:
+                    raise ValueError("Expected {ms?: 0...60000, failures?: 0...20}")
+                if any(type(value) is not int or not 0 <= value <= (60000 if key == "ms" else 20) for key, value in body.items()):
+                    raise ValueError("Expected {ms?: 0...60000, failures?: 0...20}")
+                fixture = self.server.fixture
+                with fixture.condition:
+                    if "ms" in body:
+                        fixture.generate_delay = body["ms"] / 1000
+                    fixture.generate_failures = body.get("failures", fixture.generate_failures)
+                return self.respond(200, body)
             if path == "/lab/live-tool":
                 if not isinstance(body, dict) or set(body) - {"durationMs", "withImage", "settleSibling"} or "durationMs" not in body:
                     raise ValueError("Expected {durationMs: integer, withImage?: boolean, settleSibling?: boolean}")

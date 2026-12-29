@@ -114,6 +114,7 @@ final class MediaPlaybackObserver {
   @ObservationIgnored private let clock: any Clock<Duration>
   @ObservationIgnored private var player: AVPlayer?
   @ObservationIgnored private var item: AVPlayerItem?
+  @ObservationIgnored private weak var loader: StreamingFileLoader?
   @ObservationIgnored private var playerObservations = Set<AnyCancellable>()
   @ObservationIgnored private var itemObservations = Set<AnyCancellable>()
   @ObservationIgnored private var timeObservation: TimeObservation?
@@ -141,10 +142,24 @@ final class MediaPlaybackObserver {
 
   // MARK: Attaching
 
-  func attach(to player: AVPlayer) {
-    guard self.player !== player else { return }
+  func attach(to player: AVPlayer, loader: StreamingFileLoader? = nil) {
+    guard self.player !== player else {
+      self.loader = loader
+      return
+    }
     detach()
     self.player = player
+    self.loader = loader
+    if loader != nil {
+      let bufferTask = Task { [weak self, clock] in
+        while !Task.isCancelled {
+          do { try await clock.sleep(for: .milliseconds(500)) } catch { return }
+          guard let self, self.loader != nil else { return }
+          self.bufferChanged()
+        }
+      }
+      AnyCancellable { bufferTask.cancel() }.store(in: &playerObservations)
+    }
     playbackRate = MediaPlaybackSpeed(rawValue: player.defaultRate) ?? .normal
     isLooping = player.actionAtItemEnd == .none
     isMuted = player.isMuted
@@ -164,6 +179,7 @@ final class MediaPlaybackObserver {
     disownSeeks()
     playerObservations.removeAll()
     timeObservation = nil
+    loader = nil
     player = nil
     itemChanged()
     hasEnded = false
@@ -247,7 +263,9 @@ final class MediaPlaybackObserver {
     let end = item.loadedTimeRanges.map(\.timeRangeValue)
       .first { $0.start.seconds <= now + 0.5 && $0.end.seconds >= now }?
       .end.seconds ?? 0
-    let loaded = Self.fraction(time: end, duration: duration)
+    let avLoaded = Self.fraction(time: end, duration: duration)
+    let diskLoaded = loader?.cachedEndFraction(from: Self.fraction(time: now, duration: duration)) ?? 0
+    let loaded = max(avLoaded, diskLoaded)
     if abs(bufferedFraction - loaded) >= 0.005 || (loaded == 1 && bufferedFraction != 1) { bufferedFraction = loaded }
   }
 
@@ -571,7 +589,9 @@ final class MediaPlaybackObserver {
     }
     isPreviewSeekInFlight = true
     let generation = seekGeneration
-    let tolerance = CMTime(seconds: 0.08, preferredTimescale: 600)
+    // Slightly wider preview tolerance while dragging a streamed video cuts
+    // cold 4K seek latency; releasing still seeks with zero tolerance.
+    let tolerance = CMTime(seconds: loader != nil ? 0.25 : 0.08, preferredTimescale: 600)
     player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { @Sendable [weak self] _ in
       Task { @MainActor [weak self] in
         guard let self, seekGeneration == generation else { return }
@@ -756,7 +776,7 @@ struct MediaTransportBar: View {
       HStack(spacing: 10) {
         elapsed
         scrubber(identifier: "media-player-scrubber")
-        remaining
+        if let duration = playback.duration { remaining(duration) }
       }
       if playback.hasAudioTrack { mute }
     }
@@ -775,7 +795,7 @@ struct MediaTransportBar: View {
     return HStack(spacing: 8) {
       if isWide || !dynamicTypeSize.isAccessibilitySize { elapsed }
       scrubber(identifier: "inline-video-scrubber")
-      if isWide { remaining }
+      if isWide, let duration = playback.duration { remaining(duration) }
     }
     .padding(.horizontal, 12)
     // 36 pt of glass inside the bar's 44 pt target.
@@ -784,38 +804,23 @@ struct MediaTransportBar: View {
     }
   }
 
-  private var elapsed: some View {
-    time(
-      MediaTimeFormat.duration(playback.currentTime),
+  private var elapsed: MediaTimeLabel {
+    MediaTimeLabel(
+      text: MediaTimeFormat.duration(playback.currentTime),
       widest: MediaTimeFormat.duration(playback.duration ?? 0),
       opacity: 1.0, alignment: .leading
     )
   }
 
-  @ViewBuilder private var remaining: some View {
-    if let duration = playback.duration {
-      time(
-        MediaTimeFormat.remaining(elapsed: playback.currentTime, duration: duration),
-        widest: MediaTimeFormat.remaining(elapsed: 0, duration: duration),
-        opacity: 0.92, alignment: .trailing
-      )
-    }
+  private func remaining(_ duration: TimeInterval) -> MediaTimeLabel {
+    MediaTimeLabel(
+      text: MediaTimeFormat.remaining(elapsed: playback.currentTime, duration: duration),
+      widest: MediaTimeFormat.remaining(elapsed: 0, duration: duration),
+      opacity: 0.92, alignment: .trailing
+    )
   }
 
-  /// As wide as it will ever get, so the bar keeps its length as digits come
-  /// and go. The scrubber reads the position to VoiceOver.
-  private func time(_ text: String, widest: String, opacity: Double, alignment: Alignment) -> some View {
-    Text(widest)
-      .hidden()
-      .overlay(alignment: alignment) { Text(text).fixedSize() }
-      .font(.caption.monospacedDigit())
-      .foregroundStyle(.white.opacity(contrast == .increased ? 1 : opacity))
-      .lineLimit(1)
-      .fixedSize()
-      .accessibilityHidden(true)
-  }
-
-  private func scrubber(identifier: String) -> some View {
+  private func scrubber(identifier: String) -> MediaScrubber {
     MediaScrubber(
       fraction: playback.fraction,
       isInteractive: playback.duration != nil,
@@ -829,6 +834,7 @@ struct MediaTransportBar: View {
       trackOpacity: playback.isScrubbing || contrast == .increased ? 0.38 : 0.24,
       fillOpacity: playback.isScrubbing || contrast == .increased ? 1 : 0.9,
       bufferedFraction: playback.bufferedFraction,
+      bufferedOpacity: contrast == .increased ? 0.48 : 0.36,
       accessibilityLabel: isAudio ? "Audio position" : "Video position",
       accessibilityIdentifier: identifier,
       onBegin: { playback.beginScrub($0) },
@@ -858,5 +864,32 @@ struct MediaTransportBar: View {
     .accessibilityLabel(playback.isMuted ? "Unmute" : "Mute")
     .accessibilityIdentifier("media-player-mute")
     .transition(.opacity)
+  }
+}
+
+/// As wide as it will ever get, so the bar keeps its length as digits come
+/// and go. The scrubber reads the position to VoiceOver.
+///
+/// Kept as a concrete `View` (and gated with `if let` at the `HStack` call
+/// sites rather than a `@ViewBuilder` `some View` property) so
+/// `SWIFT_ENABLE_OPAQUE_TYPE_ERASURE` never nests an erased label inside an
+/// erased `Optional<DebugReplaceableView>`, which crashes SwiftUI with a
+/// `DebugReplaceableViewStorage` cast failure when `duration` arrives.
+private struct MediaTimeLabel: View {
+  let text: String
+  let widest: String
+  let opacity: Double
+  let alignment: Alignment
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    Text(widest)
+      .hidden()
+      .overlay(alignment: alignment) { Text(text).fixedSize() }
+      .font(.caption.monospacedDigit())
+      .foregroundStyle(.white.opacity(contrast == .increased ? 1 : opacity))
+      .lineLimit(1)
+      .fixedSize()
+      .accessibilityHidden(true)
   }
 }
