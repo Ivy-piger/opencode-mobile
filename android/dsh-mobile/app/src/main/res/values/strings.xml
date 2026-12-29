@@ -6,6 +6,10 @@
     <string name="scan_connect">扫码连接电脑</string>
     <string name="scan_hint">推荐：扫描电脑“手机配对”页面显示的二维码，无需输入登录令牌。</string>
     <string name="scan_prompt">对准电脑 DSH“手机配对”页面的二维码</string>
+    <string name="scan_screen_title">扫描电脑上的二维码</string>
+    <string name="scan_screen_instructions">把电脑 DSH“手机配对”页面上的二维码，完整放进下面中间的方框。</string>
+    <string name="scan_screen_tip">保持手机稳定，让二维码的四个角都在方框内。\n扫不出来就靠近或拉远一点，屏幕上不会再有移动的红线。</string>
+    <string name="scan_use_manual">返回，改用公网地址手动连接</string>
     <string name="scan_invalid">这不是可用的 DSH 连接二维码，请扫描电脑“手机配对”页面显示的二维码。</string>
     <string name="scan_unavailable">无法打开相机扫码，请手动输入电脑连接地址。</string>
     <string name="camera_permission_denied">需要相机权限才能扫码，请在系统设置中允许使用相机。</string>

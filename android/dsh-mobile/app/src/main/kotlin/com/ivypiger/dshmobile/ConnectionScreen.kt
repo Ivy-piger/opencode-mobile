@@ -69,9 +69,11 @@ fun ConnectionScreen(
     val scanOptions = remember(scanPrompt) {
         ScanOptions()
             .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            .setPrompt(scanPrompt)
+            .setPrompt("")
+            .setCaptureActivity(ScannerActivity::class.java)
             .setBeepEnabled(false)
-            .setOrientationLocked(false)
+            .setOrientationLocked(true)
+            .setCameraId(0)
     }
 
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
