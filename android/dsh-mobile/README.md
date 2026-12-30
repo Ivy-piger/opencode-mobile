@@ -54,11 +54,25 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
 
+正式发布包使用独立的 release 密钥签名，签名信息从根目录的 `release.properties` 读取（该文件和 `.jks` 密钥库都不提交到 Git；缺失时只生成未签名包）：
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease
+```
+
 调试包位于：
 
 ```text
 app\build\outputs\apk\debug\app-debug.apk
 ```
+
+正式包位于：
+
+```text
+app\build\outputs\apk\release\app-release.apk
+```
+
+请同时备份 `release.properties` 和它指向的 `.jks` 文件；后续版本必须使用同一密钥签名，否则无法覆盖安装。正式包与调试包签名不同，首次安装正式包前需要卸载调试版。
 
 首次构建需要下载 Gradle 8.10 和 Android 依赖；当前网络环境直接访问 `services.gradle.org` 会超时，可先通过可访问的镜像下载 Gradle 8.10，再放入 Gradle wrapper 缓存目录。
 
