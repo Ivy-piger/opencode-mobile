@@ -537,3 +537,34 @@
     // Diagnostics are best-effort only.
   }
 })();
+
+/*
+ * Some Android WebViews (observed on vivo and Huawei) resolve the initial
+ * containing block to 0x0 even though window.innerHeight/innerWidth are
+ * correct. DSH uses html, body, #root { height: 100% }, so the whole app sees a
+ * zero-height root and paints nothing. Drive the root from the real CSS-pixel
+ * height instead; the page's own 100% chain then fills the screen.
+ */
+(function () {
+  var scheduled = false;
+  function applyLayoutHeight() {
+    scheduled = false;
+    var root = document.documentElement;
+    if (!root) return;
+    var height = window.innerHeight || (window.visualViewport && window.visualViewport.height) || 0;
+    if (height > 0) root.style.setProperty('height', height + 'px', 'important');
+  }
+  function scheduleLayoutHeight() {
+    if (scheduled) return;
+    scheduled = true;
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(applyLayoutHeight);
+    else setTimeout(applyLayoutHeight, 16);
+  }
+  applyLayoutHeight();
+  window.addEventListener('resize', scheduleLayoutHeight);
+  window.addEventListener('orientationchange', function () { setTimeout(scheduleLayoutHeight, 200); });
+  document.addEventListener('DOMContentLoaded', scheduleLayoutHeight);
+  window.addEventListener('load', scheduleLayoutHeight);
+  setTimeout(scheduleLayoutHeight, 300);
+  setTimeout(scheduleLayoutHeight, 1000);
+})();

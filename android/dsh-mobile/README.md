@@ -27,6 +27,7 @@ dshmobile://connect?url=<经过 URL 编码的 DSH 地址>
 - DSH Web UI 使用较新的浏览器 API，而 App 的页面由手机自带的 Android System WebView 渲染。App 会在页面脚本运行前注入兼容层，补上 `Promise.withResolvers`、`AbortSignal.any`、`URL.canParse`、`structuredClone`、`Intl.Segmenter`、`WeakRef`、`String.prototype.toWellFormed`、`replaceAll` 和 Set 的新方法等接口。
 - 部分厂商 WebView 在深色模式下会把本来就使用深色主题的页面再次“强制暗化”，或者在 Chromium 114 及更早版本的硬件合成层上把文字画成黑色。App 已关闭 WebView 的算法暗化；检测到 WebView 主版本低于 120 时改用软件渲染，优先保证页面能显示。
 - 每次开始加载页面后，App 都会独立启动 12 秒看门狗，不依赖 `onPageFinished` 回调；如果页面没有**可见文字内容**，会显示具体错误和“重试 / 更换地址 / 用系统浏览器打开”，不再只显示黑屏。这个判断能识别“DOM 有文字但被样式隐藏”的情况。
+- 已确认部分国产 WebView（例如 vivo Android 14 的 WebView 116）会把 `100dvh`/`vh` 解析为 0，使 DSH 的 `html`、`body` 和根节点高度都变成 0，看起来就是黑屏。兼容层会用 `window.innerHeight` 同步设置根节点高度，并在屏幕尺寸变化时更新。
 - 右上角菜单新增 **配对说明**，会直接给出扫码和手动配对步骤；**页面诊断** 会显示 WebView 版本、页面尺寸、背景色、文字取样和最近的脚本错误，可随时截图反馈。“用系统浏览器打开”会去掉一次性登录票据，只打开稳定的公网地址，避免过期二维码让浏览器停在“登录令牌无效”页面。
 - 如果仍然失败，请先在手机应用商店或系统设置中更新 **Android System WebView**（或 Chrome），再重新打开 App。也可以点错误页上的 **用系统浏览器打开** 验证账号和网络是否正常。
 - 把错误页上的英文报错文字截图发来，就能定位到具体的浏览器能力。

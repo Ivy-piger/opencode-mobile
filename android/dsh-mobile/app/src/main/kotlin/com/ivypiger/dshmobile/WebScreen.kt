@@ -6,9 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
-import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JsResult
 import android.webkit.URLUtil
@@ -83,7 +81,10 @@ fun WebScreen(
     onDisconnect: () -> Unit,
 ) {
     val context = LocalContext.current
-    val holder = remember { WebViewHolder() }
+    // Each URL owns its WebView. Sharing the holder across key(url) changes can
+    // destroy the newly-created WebView when the old one is disposed, leaving a
+    // blank page after "修改地址", a deep link, or a QR link with a # ticket.
+    val holder = remember(url) { WebViewHolder() }
     var isLoading by remember { mutableStateOf(true) }
     var canGoBack by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -356,23 +357,6 @@ fun WebScreen(
                                 settings.allowFileAccess = false
                                 settings.allowContentAccess = true
                                 settings.cacheMode = WebSettings.LOAD_DEFAULT
-                                // DSH ships its own light/dark theme. Letting the WebView
-                                // "darken" a page that is already dark can turn text into
-                                // black-on-black on vendor WebViews.
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    settings.isAlgorithmicDarkeningAllowed = false
-                                }
-                                // Chromium WebViews older than 120 are common on phones in
-                                // China. Some vendor builds paint their hardware layers black
-                                // even though the DOM has visible text. Keep those devices on
-                                // software compositing, which renders DSH's text UI reliably.
-                                val webViewMajor = WebView.getCurrentWebViewPackage()
-                                    ?.versionName
-                                    ?.substringBefore('.')
-                                    ?.toIntOrNull() ?: 0
-                                if (webViewMajor in 1..119) {
-                                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                                }
                                 val cookies = CookieManager.getInstance()
                                 cookies.setAcceptCookie(true)
                                 cookies.setAcceptThirdPartyCookies(this, true)
