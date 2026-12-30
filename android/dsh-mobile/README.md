@@ -74,6 +74,8 @@ app\build\outputs\apk\release\app-release.apk
 
 请同时备份 `release.properties` 和它指向的 `.jks` 文件；后续版本必须使用同一密钥签名，否则无法覆盖安装。正式包与调试包签名不同，首次安装正式包前需要卸载调试版。
 
+签名配置由工程根目录的 `release.properties` 提供，`app/build.gradle.kts` 读取其中的 `storeFile`、`storePassword`、`keyAlias`、`keyPassword` 生成 release 签名配置；也可以直接写证书文件路径。该文件与 `.jks` 密钥库不提交 Git，适合本地保留或由 CI 注入；缺少配置时 release 构建为未签名包，不能直接发布。
+
 首次构建需要下载 Gradle 8.10 和 Android 依赖；当前网络环境直接访问 `services.gradle.org` 会超时，可先通过可访问的镜像下载 Gradle 8.10，再放入 Gradle wrapper 缓存目录。
 
 ## 验证
